@@ -52,5 +52,13 @@ namespace DragynGames.Console
         {
             return Mouse.current.position.ReadValue();
         }
+
+        // The actions outlive the window otherwise, and the toggle key would call into a destroyed console.
+        public void Dispose()
+        {
+            consolePlayerInput?.Disable();
+            consolePlayerInput?.Dispose();
+            consolePlayerInput = null;
+        }
     }
 }

@@ -14,6 +14,13 @@ namespace DragynGames
         private Action toggleVisability;
 
         private bool _isEnabled;
+
+        // Lives on the console's GameObject, so it is destroyed with it; nothing else to release.
+        public void Dispose()
+        {
+            toggleVisability = null;
+        }
+
         private void Update()
         {
             if (toggleVisability != null && Input.GetKeyDown(toggleVisabilityKey))

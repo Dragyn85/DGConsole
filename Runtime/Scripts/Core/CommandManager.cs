@@ -129,7 +129,12 @@ namespace DragynGames.Commands
 
             ParameterInfo[] parameters = method.GetParameters();
 
-            var parameterTypes = GetParameterTypes(parameters);
+            // A command the console can't call (unsupported parameter type, out/ref) is skipped, so one bad
+            // [ConsoleAction] never stops the rest of the console from starting.
+            if (!TryGetParameterTypes(method, parameters, out var parameterTypes))
+            {
+                return;
+            }
 
             string methodSignature = CreateMethodSignature(command, commandDefinitionData.Description,
                 parameterNames, parameterTypes, parameters, out var parameterSignatures);
@@ -241,137 +246,169 @@ namespace DragynGames.Commands
         }
 
         public bool ExecuteMethod(string command, out CommandExecutionResult commandExecutionResult)
-{
-    bool shouldFindObjects = false;
-    commandExecutionResult = new CommandExecutionResult();
-    bool results = true;
-
-    command = command.Trim();
-    string targetObjectName;
-
-    if (string.IsNullOrEmpty(command))
-        return false;
-
-    // Check for @* case
-    if (command.Contains("@*"))
-    {
-        shouldFindObjects = true;
-    }
-
-    // Existing code for parsing and executing commands
-    var argumentsForCommand = CommandTypeParser.SplitIntoArgumentsForCommand(command, out targetObjectName, _settings.ObjectIdentifier);
-    var matchingMethods = CachedMethodFinder.GetMatchingMethods(argumentsForCommand, sortedCommands, _settings.caseInsensitiveComparer);
-    var methodToExecute = FindMatchingMethod(out var parameters, argumentsForCommand, matchingMethods);
-    if (methodToExecute == null)
-    {
-        commandExecutionResult.ExecutionMessage = "Command not found";
-        return false;
-    }
-    if (shouldFindObjects)
-    {
-        //return the names of the game objects that have the component
-        Type theType =  methodToExecute.method.DeclaringType;
-        commandExecutionResult.ReturnedObject = GetGameObjectNamesWithComponent(theType);
-        return true;
-    }
-
-    List<object> targetObject = new List<object>();
-    switch (methodToExecute.commandType)
-    {
-        case CommandType.Invalid:
-            Debug.LogError("Invalid command type");
-            results = false;
-            commandExecutionResult.ExecutionMessage = "Invalid command type";
-            break;
-        case CommandType.Static:
-            break;
-        case CommandType.Instanced:
-            results = methodToExecute.TryGetInstnace(out object target);
-            targetObject.Add(target);
-            break;
-        case CommandType.MonoBehaviour:
-            if (methodToExecute.method.IsStatic)
-            {
-                results = true;
-            }
-            else
-            {
-                results = TryFindGameObject(methodToExecute.method.DeclaringType, targetObjectName, out List<object> targets);
-                foreach (var targetp in targets)
-                {
-                    targetObject.Add(targetp);
-                }
-            }
-            break;
-    }
-
-    if (results)
-    {
-        foreach (var target in targetObject)
         {
-            commandExecutionResult.ReturnedObject = methodToExecute.method.Invoke(target, parameters);
+            commandExecutionResult = new CommandExecutionResult();
+
+            command = command.Trim();
+            if (string.IsNullOrEmpty(command))
+            {
+                return false;
+            }
+
+            // "command @*" lists the objects the command could run on instead of running it.
+            bool shouldFindObjects = command.Contains("@*");
+
+            var argumentsForCommand = CommandTypeParser.SplitIntoArgumentsForCommand(command, out string targetObjectName, _settings.ObjectIdentifier);
+            var matchingMethods = CachedMethodFinder.GetMatchingMethods(argumentsForCommand, sortedCommands, _settings.caseInsensitiveComparer);
+            var methodToExecute = FindMatchingMethod(out var parameters, argumentsForCommand, matchingMethods);
+            if (methodToExecute == null)
+            {
+                commandExecutionResult.ExecutionMessage = "Command not found";
+                return false;
+            }
+
+            if (shouldFindObjects)
+            {
+                commandExecutionResult.ReturnedObject = GetGameObjectNamesWithComponent(methodToExecute.method.DeclaringType);
+                return true;
+            }
+
+            var targets = new List<object>();
+            switch (methodToExecute.commandType)
+            {
+                case CommandType.Invalid:
+                    Debug.LogError("Invalid command type");
+                    commandExecutionResult.ExecutionMessage = "Invalid command type";
+                    return false;
+
+                case CommandType.Static:
+                    break;
+
+                case CommandType.Instanced:
+                    if (!methodToExecute.TryGetInstnace(out object instance))
+                    {
+                        commandExecutionResult.ExecutionMessage =
+                            $"No instance registered for {methodToExecute.method.DeclaringType?.Name}. Call RegisterObjectInstance first.";
+                        return false;
+                    }
+
+                    targets.Add(instance);
+                    break;
+
+                case CommandType.MonoBehaviour:
+                    if (methodToExecute.method.IsStatic)
+                    {
+                        break;
+                    }
+
+                    if (!TryFindTargets(methodToExecute.method, targetObjectName, targets))
+                    {
+                        commandExecutionResult.ExecutionMessage = string.IsNullOrEmpty(targetObjectName)
+                            ? $"No active {methodToExecute.method.DeclaringType?.Name} found"
+                            : $"No {methodToExecute.method.DeclaringType?.Name} found on '{targetObjectName}'";
+                        return false;
+                    }
+
+                    break;
+            }
+
+            if (targets.Count == 0)
+            {
+                // Static method: there is no target object.
+                commandExecutionResult.ReturnedObject = Invoke(methodToExecute.method, null, parameters);
+                return true;
+            }
+
+            foreach (object target in targets)
+            {
+                commandExecutionResult.ReturnedObject = Invoke(methodToExecute.method, target, parameters);
+            }
+
+            return true;
         }
 
-        if (targetObject.Count == 0)
+        // Async commands are fire-and-forget; make sure their exceptions are not silently lost.
+        private static object Invoke(MethodInfo method, object target, object[] parameters)
         {
-            commandExecutionResult.ReturnedObject = methodToExecute.method.Invoke(methodToExecute, parameters);
+            object returned = method.Invoke(target, parameters);
+            if (returned is Task task)
+            {
+                task.ContinueWith(
+                    t => Debug.LogException(t.Exception?.GetBaseException() ?? new Exception($"{method.Name} failed")),
+                    TaskContinuationOptions.OnlyOnFaulted);
+            }
+
+            return returned;
         }
-    }
 
-    return results;
-}
-
-        private bool TryFindGameObject(Type type, string targetObjectName, out List<object> targetObject)
+        /// <summary>
+        /// Objects a MonoBehaviour command runs on. With "@name" only that object; otherwise a registered
+        /// <see cref="ConsoleTargets"/> resolver if there is one, else every active object of the type, or only the first
+        /// when the command says <see cref="ConsoleTargetMode.First"/>.
+        /// </summary>
+        private bool TryFindTargets(MethodInfo method, string targetObjectName, List<object> targets)
         {
-            bool results = true;
-            targetObject = new List<object>();
+            Type type = method.DeclaringType;
 
-            if (string.IsNullOrEmpty(targetObjectName))
+            if (!string.IsNullOrEmpty(targetObjectName))
             {
-                var foundTargets = FindTargetType(type);
-                foreach (var target in foundTargets)
+                Component component = FindComponentOnNamedObject(type, targetObjectName);
+                if (component != null)
                 {
-                    targetObject.Add(target);
+                    targets.Add(component);
                 }
 
-                if (targetObject.Count == 0)
-                {
-                    results = false;
-                }
+                return targets.Count > 0;
             }
-            else
-            {
-                var possibleTarget = GameObject.Find(targetObjectName);
-                if (possibleTarget == null)
-                {
-                    results = false;
-                }
-                else
-                {
-                    var component = possibleTarget.GetComponent(type);
-                    if (component == null)
-                    {
-                        var gameObject = Object.FindObjectsOfType<GameObject>()
-                            .Where(t => t.name == targetObjectName).ToList()
-                            .FirstOrDefault(t => t.TryGetComponent(out component));
 
-                        if (component == null)
-                        {
-                            results = false;
-                        }
-                        else
-                        {
-                            targetObject.Add(gameObject);
-                        }
-                    }
-                    else
+            if (ConsoleTargets.TryResolve(type, out IEnumerable<object> resolved))
+            {
+                foreach (object target in resolved)
+                {
+                    if (target != null)
                     {
-                        targetObject.Add(component);
+                        targets.Add(target);
                     }
+                }
+
+                return targets.Count > 0;
+            }
+
+            bool firstOnly = false;
+            foreach (ConsoleActionAttribute attribute in method.GetCustomAttributes<ConsoleActionAttribute>())
+            {
+                firstOnly |= attribute.Target == ConsoleTargetMode.First;
+            }
+            foreach (Object found in FindTargetType(type))
+            {
+                targets.Add(found);
+                if (firstOnly)
+                {
+                    break;
                 }
             }
 
-            return results;
+            return targets.Count > 0;
+        }
+
+        private static Component FindComponentOnNamedObject(Type type, string objectName)
+        {
+            GameObject named = GameObject.Find(objectName);
+            if (named != null && named.TryGetComponent(type, out Component direct))
+            {
+                return direct;
+            }
+
+            // GameObject.Find returns the first object with that name; another one with the same name may have it.
+            foreach (Object found in FindTargetType(type))
+            {
+                if (found is Component component && component.gameObject.name == objectName)
+                {
+                    return component;
+                }
+            }
+
+            return null;
         }
 
 
@@ -418,31 +455,33 @@ namespace DragynGames.Commands
             return methodToExecute;
         }
 
-        private Type[] GetParameterTypes(ParameterInfo[] parameters)
+        private static bool TryGetParameterTypes(MethodInfo method, ParameterInfo[] parameters, out Type[] parameterTypes)
         {
-            Type[] parameterTypes = new Type[parameters.Length];
+            parameterTypes = new Type[parameters.Length];
             for (int i = 0; i < parameters.Length; i++)
             {
-                if (parameters[i].ParameterType.IsByRef)
+                Type parameterType = parameters[i].ParameterType;
+                if (parameterType.IsByRef)
                 {
-                    Debug.LogError("Command can't have 'out' or 'ref' parameters");
-                    return parameterTypes;
+                    Debug.LogWarning($"[DGConsole] Skipped command {method.DeclaringType?.Name}.{method.Name}: " +
+                                     "commands can't have 'out' or 'ref' parameters.");
+                    return false;
                 }
 
-                Type parameterType = parameters[i].ParameterType;
                 if (CommandTypeParser.HasParserForType(parameterType) ||
                     typeof(Component).IsAssignableFrom(parameterType) ||
                     parameterType.IsEnum || CommandTypeParser.IsSupportedArrayType(parameterType))
-                    parameterTypes[i] = parameterType;
-                else
                 {
-                    Debug.LogError(string.Concat("Parameter ", parameters[i].Name, "'s Type ", parameterType,
-                        " isn't supported"));
-                    return parameterTypes;
+                    parameterTypes[i] = parameterType;
+                    continue;
                 }
+
+                Debug.LogWarning($"[DGConsole] Skipped command {method.DeclaringType?.Name}.{method.Name}: parameter " +
+                                 $"'{parameters[i].Name}' of type {parameterType} isn't supported.");
+                return false;
             }
 
-            return parameterTypes;
+            return true;
         }
 
         private string CreateMethodSignature(string command, string description, string[] parameterNames,

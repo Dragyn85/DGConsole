@@ -100,6 +100,15 @@ public partial class @ConsoleAction: IInputActionCollection2, IDisposable
                     ""processors"": """",
                     ""interactions"": """",
                     ""initialStateCheck"": false
+                },
+                {
+                    ""name"": ""MousePosition"",
+                    ""type"": ""Value"",
+                    ""id"": ""5d3f7dd6-673a-43d6-8054-6e496225cc6a"",
+                    ""expectedControlType"": ""Vector2"",
+                    ""processors"": """",
+                    ""interactions"": """",
+                    ""initialStateCheck"": true
                 }
             ],
             ""bindings"": [
@@ -111,6 +120,17 @@ public partial class @ConsoleAction: IInputActionCollection2, IDisposable
                     ""processors"": """",
                     ""groups"": """",
                     ""action"": ""ToggleWindow"",
+                    ""isComposite"": false,
+                    ""isPartOfComposite"": false
+                },
+                {
+                    ""name"": """",
+                    ""id"": ""51203ec8-88e8-4950-9076-20b5ac77aebb"",
+                    ""path"": ""<Mouse>/position"",
+                    ""interactions"": """",
+                    ""processors"": """",
+                    ""groups"": """",
+                    ""action"": ""MousePosition"",
                     ""isComposite"": false,
                     ""isPartOfComposite"": false
                 }
@@ -254,6 +274,7 @@ public partial class @ConsoleAction: IInputActionCollection2, IDisposable
         // ConsoleVisibility
         m_ConsoleVisibility = asset.FindActionMap("ConsoleVisibility", throwIfNotFound: true);
         m_ConsoleVisibility_ToggleWindow = m_ConsoleVisibility.FindAction("ToggleWindow", throwIfNotFound: true);
+        m_ConsoleVisibility_MousePosition = m_ConsoleVisibility.FindAction("MousePosition", throwIfNotFound: true);
         // ConsoleControls
         m_ConsoleControls = asset.FindActionMap("ConsoleControls", throwIfNotFound: true);
         m_ConsoleControls_CycleHistoryUp = m_ConsoleControls.FindAction("CycleHistoryUp", throwIfNotFound: true);
@@ -342,6 +363,7 @@ public partial class @ConsoleAction: IInputActionCollection2, IDisposable
     private readonly InputActionMap m_ConsoleVisibility;
     private List<IConsoleVisibilityActions> m_ConsoleVisibilityActionsCallbackInterfaces = new List<IConsoleVisibilityActions>();
     private readonly InputAction m_ConsoleVisibility_ToggleWindow;
+    private readonly InputAction m_ConsoleVisibility_MousePosition;
     /// <summary>
     /// Provides access to input actions defined in input action map "ConsoleVisibility".
     /// </summary>
@@ -357,6 +379,10 @@ public partial class @ConsoleAction: IInputActionCollection2, IDisposable
         /// Provides access to the underlying input action "ConsoleVisibility/ToggleWindow".
         /// </summary>
         public InputAction @ToggleWindow => m_Wrapper.m_ConsoleVisibility_ToggleWindow;
+        /// <summary>
+        /// Provides access to the underlying input action "ConsoleVisibility/MousePosition".
+        /// </summary>
+        public InputAction @MousePosition => m_Wrapper.m_ConsoleVisibility_MousePosition;
         /// <summary>
         /// Provides access to the underlying input action map instance.
         /// </summary>
@@ -386,6 +412,9 @@ public partial class @ConsoleAction: IInputActionCollection2, IDisposable
             @ToggleWindow.started += instance.OnToggleWindow;
             @ToggleWindow.performed += instance.OnToggleWindow;
             @ToggleWindow.canceled += instance.OnToggleWindow;
+            @MousePosition.started += instance.OnMousePosition;
+            @MousePosition.performed += instance.OnMousePosition;
+            @MousePosition.canceled += instance.OnMousePosition;
         }
 
         /// <summary>
@@ -400,6 +429,9 @@ public partial class @ConsoleAction: IInputActionCollection2, IDisposable
             @ToggleWindow.started -= instance.OnToggleWindow;
             @ToggleWindow.performed -= instance.OnToggleWindow;
             @ToggleWindow.canceled -= instance.OnToggleWindow;
+            @MousePosition.started -= instance.OnMousePosition;
+            @MousePosition.performed -= instance.OnMousePosition;
+            @MousePosition.canceled -= instance.OnMousePosition;
         }
 
         /// <summary>
@@ -576,6 +608,13 @@ public partial class @ConsoleAction: IInputActionCollection2, IDisposable
         /// <seealso cref="UnityEngine.InputSystem.InputAction.performed" />
         /// <seealso cref="UnityEngine.InputSystem.InputAction.canceled" />
         void OnToggleWindow(InputAction.CallbackContext context);
+        /// <summary>
+        /// Method invoked when associated input action "MousePosition" is either <see cref="UnityEngine.InputSystem.InputAction.started" />, <see cref="UnityEngine.InputSystem.InputAction.performed" /> or <see cref="UnityEngine.InputSystem.InputAction.canceled" />.
+        /// </summary>
+        /// <seealso cref="UnityEngine.InputSystem.InputAction.started" />
+        /// <seealso cref="UnityEngine.InputSystem.InputAction.performed" />
+        /// <seealso cref="UnityEngine.InputSystem.InputAction.canceled" />
+        void OnMousePosition(InputAction.CallbackContext context);
     }
     /// <summary>
     /// Interface to implement callback methods for all input action callbacks associated with input actions defined by "ConsoleControls" which allows adding and removing callbacks.

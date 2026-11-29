@@ -42,6 +42,12 @@ namespace DragynGames
 
         internal static bool TryGetReadableName(Type type, out string result)
         {
+            if (type == null)
+            {
+                result = null;
+                return false;
+            }
+
             return typeReadableNames.TryGetValue(type, out result);
         }
     }
