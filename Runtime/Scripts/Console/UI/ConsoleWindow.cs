@@ -19,6 +19,9 @@ namespace DragynGames.Console
         Vector2 GetScreenPosition();
         void Bind(INeedConsoleInput consoleWindow);
         void EnableControls(bool shouldReadInput);
+
+        /// <summary>Stops reading input; called when the console window is destroyed.</summary>
+        void Dispose();
     }
 
     internal interface INeedConsoleInput
@@ -44,6 +47,17 @@ namespace DragynGames.Console
         private Canvas canvas;
 
         [SerializeField, Range(0, 1)] float visbleAlpha = 1;
+
+        [Header("Behaviour")]
+        [Tooltip("Unlock and show the cursor while the console is open, and restore the previous state when it closes.")]
+        [SerializeField] bool freeCursorWhileVisible = true;
+
+        [Tooltip("Keep this console alive across scene loads and destroy any other console that appears later.")]
+        [SerializeField] bool persistAcrossScenes;
+
+        private bool?          appliedVisible;
+        private CursorLockMode cursorLockBeforeOpen;
+        private bool           cursorVisibleBeforeOpen;
 
         [Space(10)] [Header("Message area")] [SerializeField]
         Transform windowContent;
@@ -81,6 +95,30 @@ namespace DragynGames.Console
 
         private void Awake()
         {
+#if DGCONSOLE_DISABLE
+            // Release switch: add DGCONSOLE_DISABLE to the scripting defines to ship without the console.
+            Destroy(gameObject);
+#else
+            Initialize();
+#endif
+        }
+
+        private void Initialize()
+        {
+            if (persistAcrossScenes)
+            {
+                if (DGConsole.HasWindow)
+                {
+                    // A persistent console already exists (e.g. the scene with this prefab was loaded again).
+                    Destroy(gameObject);
+                    return;
+                }
+
+                DontDestroyOnLoad(gameObject);
+            }
+
+            DGConsole.Register(this);
+
 #if ENABLE_INPUT_SYSTEM
             _consoleUserInput = new ConsoleWindowInputReader();
 #else
@@ -131,8 +169,32 @@ namespace DragynGames.Console
 
         private void OnDestroy()
         {
+            DGConsole.Unregister(this);
+            _consoleUserInput?.Dispose();
+
+            // Destroyed as a duplicate before Awake finished its setup.
+            if (_settings == null)
+            {
+                return;
+            }
+
             _settings.OnSettingsChanged -= UpdateSettings;
             Application.logMessageReceived -= AddLogMessage;
+        }
+
+        internal bool IsVisible => visible;
+
+        internal void SetVisible(bool isVisible) => SetVisability(isVisible);
+
+        /// <summary>Runs a command line as if it was typed (without the command prefix) and returns the console's reply.</summary>
+        internal string Execute(string commandLine)
+        {
+            if (commandManager.ExecuteMethod(commandLine, out CommandExecutionResult result))
+            {
+                return result.ReturnedObject?.ToString();
+            }
+
+            return result.ExecutionMessage;
         }
 
         [ConsoleAction("Clean", "Removes all messages from the console")]
@@ -279,23 +341,7 @@ namespace DragynGames.Console
                 string command = consoleInput.Trim(commandPrefix);
 
 
-                if (commandManager.ExecuteMethod(command, out CommandExecutionResult result))
-                {
-                    if (result.ReturnedObject != null)
-                    {
-                        string stringResult = result.ReturnedObject.ToString();
-                        AddMessage(stringResult);
-                    }
-                }
-                else
-                {
-                    AddMessage(result.ExecutionMessage);
-                }
-
-                //if (!string.IsNullOrEmpty(response))
-                {
-                    //  AddMessage(response);
-                }
+                AddMessage(Execute(command));
             }
             else
             {
@@ -409,6 +455,32 @@ namespace DragynGames.Console
             {
                 StartCoroutine(ActivateInputfieldNextFrame());
             }
+
+            // Settings refreshes call this with the same value; only a real open/close counts.
+            bool changed = appliedVisible.HasValue && appliedVisible.Value != visible;
+            appliedVisible = visible;
+            if (!changed)
+            {
+                return;
+            }
+
+            if (freeCursorWhileVisible)
+            {
+                if (visible)
+                {
+                    cursorLockBeforeOpen = Cursor.lockState;
+                    cursorVisibleBeforeOpen = Cursor.visible;
+                    Cursor.lockState = CursorLockMode.None;
+                    Cursor.visible = true;
+                }
+                else
+                {
+                    Cursor.lockState = cursorLockBeforeOpen;
+                    Cursor.visible = cursorVisibleBeforeOpen;
+                }
+            }
+
+            DGConsole.RaiseVisibilityChanged(this, visible);
         }
 
         IEnumerator ActivateInputfieldNextFrame()
